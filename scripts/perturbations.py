@@ -32,7 +32,7 @@ def cmd_make(a):
     utts = []
     for path in a.pairs:
         utts += [r for r in load_pairs(path)["records"] if r["kind"] == "utt"]
-    para = load_paraphrases(a.paraphrases) if a.paraphrases else None
+    para = load_paraphrases(a.paraphrases, a.include_unchecked) if a.paraphrases else None
     rows = make_perturbations(utts, n=a.n, min_words=a.min_words, seed=a.seed,
                               balance=not a.no_balance, paraphrases=para)
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
@@ -45,6 +45,41 @@ def cmd_make(a):
     print(f"{len(rows)} items from {len({r['src'] for r in rows})} source utterances")
     for k in sorted(count):
         print(f"  {k[0]:10s} {k[1]:12s} {count[k]}")
+
+
+def auc_by_edit(rows, d):
+    """Each changing edit type against all preserving items, plus the AUC
+    without content_drop (omissions, the least controlled edit)."""
+    out = {}
+    kinds = sorted({r["edit"] for r in rows if r["label"]})
+    sets = {k: {k} for k in kinds}
+    if len(kinds) > 1:
+        sets["all_but_content_drop"] = set(kinds) - {"content_drop"}
+    for name, ks in sets.items():
+        idx = [i for i, r in enumerate(rows) if not r["label"] or r["edit"] in ks]
+        out[name] = auc([d[i] for i in idx], [rows[i]["label"] for i in idx])
+    return out
+
+
+def cmd_sheet(a):
+    """Spot-check sheet: up to --per items per edit type, shuffled."""
+    import csv
+    import random
+    with open(a.set) as f:
+        rows = [json.loads(line) for line in f if line.strip()]
+    rng = random.Random(a.seed)
+    out = []
+    for e in sorted({r["edit"] for r in rows}):
+        z = [r for r in rows if r["edit"] == e]
+        out += rng.sample(z, min(a.per, len(z)))
+    rng.shuffle(out)
+    with open(a.out, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "edit", "ref", "hyp", "assigned_class",
+                    "label_correct(y/n)", "grammatical(y/n)", "checker", "comment"])
+        for r in out:
+            w.writerow([r["id"], r["edit"], r["ref"], r["hyp"], r["class"], "", "", "", ""])
+    print(f"{a.out}: {len(out)} items")
 
 
 def cmd_score(a):
@@ -66,6 +101,7 @@ def cmd_score(a):
         for r, x in zip(rows, d[name]):
             by_edit[r["edit"]].append(x)
         summary[name] = {"auc": auc(d[name], labels), "ci95": [lo, hi],
+                         "auc_by_changing_edit": auc_by_edit(rows, d[name]),
                          "mean_d_by_edit": {k: sum(v) / len(v)
                                             for k, v in sorted(by_edit.items())},
                          "config": s.config()}
@@ -112,8 +148,15 @@ def main(argv=None):
     m.add_argument("--n", type=int, default=500)
     m.add_argument("--min-words", type=int, default=5)
     m.add_argument("--paraphrases")
+    m.add_argument("--include-unchecked", action="store_true",
+                   help="also use paraphrases nobody has checked (ok: null); preliminary runs only")
     m.add_argument("--no-balance", action="store_true")
     m.add_argument("--seed", type=int, default=0)
+    c = sub.add_parser("sheet")
+    c.add_argument("--set", required=True)
+    c.add_argument("--out", required=True)
+    c.add_argument("--per", type=int, default=50)
+    c.add_argument("--seed", type=int, default=0)
     s = sub.add_parser("score")
     s.add_argument("--set", required=True)
     s.add_argument("--out", required=True)
@@ -121,7 +164,7 @@ def main(argv=None):
     s.add_argument("--n-boot", type=int, default=1000)
     a = p.parse_args(argv)
     random.seed(0)
-    cmd_make(a) if a.cmd == "make" else cmd_score(a)
+    {"make": cmd_make, "sheet": cmd_sheet, "score": cmd_score}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -71,8 +71,7 @@ Scorers (`semscore/scorers.py`, names in `REGISTRY`):
 | `bertscore` | clip(1 − F1, 0, 1), roberta-large, **baseline rescaling on** |
 | `ctx-k{0,1,3}` | 1 − max(0, cos) of MiniLM token states mean-pooled over the target utterance only, encoded as `C [SEP] U`, C = previous k reference turns (all speakers) |
 
-`semdist-large` is set to `BAAI/bge-large-en-v1.5` as a placeholder. The team
-still needs to choose this model.
+`semdist-large` is `BAAI/bge-large-en-v1.5`.
 
 A new scorer subclasses `Scorer`, implements `dissim(ref, hyp, ctx)` (or
 `dissim_batch`) and is added to `REGISTRY`.

@@ -1,0 +1,19 @@
+# Pinned versions for the semscore experiments (README_TODO.md §0).
+# Tested with Python 3.11. CPU build of torch:
+#   uv pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+# (drop --index-url for the CUDA build), then:
+#   uv pip install -r requirements.txt
+torch==2.15.0
+meeteval==0.4.3
+sentence-transformers==6.3.0
+transformers==5.23.0
+sacrebleu==2.6.0
+bert-score==0.3.13
+numpy==2.4.6
+scipy==1.17.1
+scikit-learn==1.9.1
+matplotlib==3.11.2
+simplejson==4.3.0
+pytest==9.2.0
+# Needed only for --normalizer chime8 (Experiment 3); not on PyPI:
+# chime-utils @ git+https://github.com/chimechallenge/chime-utils

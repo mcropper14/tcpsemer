@@ -32,25 +32,32 @@ NEG_CONTRACTED = {"isn't": "is", "aren't": "are", "wasn't": "was",
 NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven",
            "eight", "nine", "ten", "eleven", "twelve", "fifteen", "twenty",
            "thirty", "forty", "fifty", "hundred", "thousand", "million"]
-NAMES = ["john", "mary", "david", "sarah", "michael", "lisa", "james", "anna",
-         "peter", "emma", "paul", "kate", "tom", "laura", "mark", "susan",
-         "london", "paris", "tokyo", "berlin", "monday", "tuesday",
-         "wednesday", "thursday", "friday", "saturday", "sunday", "january",
-         "february", "march", "april", "june", "july", "august",
-         "september", "october", "november", "december"]
-ANTONYM_PAIRS = [("yes", "no"), ("before", "after"), ("always", "never"),
-                 ("more", "less"), ("up", "down"), ("left", "right"),
-                 ("open", "close"), ("start", "stop"), ("good", "bad"),
-                 ("agree", "disagree"), ("true", "false"),
-                 ("increase", "decrease"), ("early", "late"),
-                 ("first", "last"), ("on", "off"), ("accept", "reject"),
-                 ("buy", "sell"), ("high", "low"), ("big", "small"),
-                 ("hot", "cold"), ("easy", "hard"), ("cheap", "expensive"),
-                 ("win", "lose"), ("everyone", "nobody"),
-                 ("everything", "nothing"), ("possible", "impossible"),
-                 ("better", "worse"), ("best", "worst"), ("above", "below")]
+# Same-kind substitution groups. Words that are often not names ("mark", "march",
+# "may", "april") are left out. People include the NOTSOFAR-1 participant aliases.
+ENTITY_GROUPS = [
+    ["john", "mary", "david", "sarah", "michael", "lisa", "james", "anna",
+     "peter", "emma", "paul", "kate", "tom", "laura", "susan", "bert",
+     "ernie", "jerry", "walter", "olivia", "carly", "lilly", "serena",
+     "sofia", "sophie"],
+    ["london", "paris", "tokyo", "berlin", "rome", "madrid", "chicago"],
+    ["poland", "hungary", "france", "germany", "italy", "spain", "japan"],
+    ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+     "sunday"],
+    ["january", "february", "june", "july", "august", "september", "october",
+     "november", "december"]]
+NAMES = [x for g in ENTITY_GROUPS for x in g]
+# Only words that are rarely used in another sense (no right/left, up/down,
+# on/off, yes/no, first/last, hot/cold, high/low ...).
+ANTONYM_PAIRS = [("before", "after"), ("always", "never"), ("more", "less"),
+                 ("good", "bad"), ("agree", "disagree"),
+                 ("increase", "decrease"), ("accept", "reject"),
+                 ("buy", "sell"), ("big", "small"), ("easy", "difficult"),
+                 ("cheap", "expensive"), ("win", "lose"),
+                 ("possible", "impossible"),
+                 ("better", "worse"), ("best", "worst")]
+NOT_ANTONYM_NEXT = {"morning", "afternoon", "evening", "night", "luck", "job"}
 ANTONYMS = {**{a: b for a, b in ANTONYM_PAIRS}, **{b: a for a, b in ANTONYM_PAIRS}}
-FILLERS = ["uh", "um", "like", "you know"]
+FILLERS = ["uh", "um", "you know"]
 FILLERS_DELETABLE = {"uh", "um", "uhm", "umm", "hmm", "er", "erm", "ah"}
 CONTRACTIONS = {("do", "not"): "don't", ("does", "not"): "doesn't",
                 ("did", "not"): "didn't", ("is", "not"): "isn't",
@@ -68,13 +75,48 @@ UNCONTRACT = {v: list(k) for k, v in CONTRACTIONS.items()}
 
 # ---- meaning-changing -----------------------------------------------------
 
+PRONOUNS = {"i", "you", "he", "she", "it", "we", "they"}
+SUBJECTS = PRONOUNS | {"that", "this", "there", "these", "those"}
+NEGATABLE_CONTRACTED = {"i'm", "you're", "we're", "they're", "he's", "she's",
+                        "it's", "that's", "there's"}
+NOT_AFTER = {"not", "never", "no", "nothing", "n't"} | PRONOUNS
+
+
+def _participle(x):
+    return x == "been" or (len(x) > 4 and x.endswith(("ed", "en")))
+
+
+def _neg_options(w):
+    opts = []
+    for i, x in enumerate(w):
+        prev = w[i - 1] if i else ""
+        nxt = w[i + 1] if i + 1 < len(w) else ""
+        if x == "not":
+            if prev in AUX or prev in NEGATABLE_CONTRACTED:
+                if nxt and nxt not in PRONOUNS:
+                    opts.append(("del", i))
+        elif x in NEG_CONTRACTED:
+            # "don't you" / "isn't it" are questions or tags
+            if prev and nxt and nxt not in PRONOUNS:
+                opts.append(("del", i))
+        elif not nxt or nxt in NOT_AFTER or nxt in FILLERS_DELETABLE:
+            continue
+        elif x in NEGATABLE_CONTRACTED:
+            opts.append(("ins", i))
+        elif x in AUX and prev in SUBJECTS:  # rules out inverted questions
+            if x in ("do", "does", "did"):
+                continue
+            if x in ("have", "has", "had") and not _participle(nxt):
+                continue
+            opts.append(("ins", i))
+    return opts
+
+
 def negation(w: Words, rng: random.Random) -> Optional[Words]:
-    """Delete a negation (``not``, ``isn't`` -> ``is``) or insert ``not``
-    after an auxiliary."""
-    dels = [i for i, x in enumerate(w) if x == "not" or x in NEG_CONTRACTED]
-    ins = [i for i, x in enumerate(w) if x in AUX
-           and (i + 1 >= len(w) or w[i + 1] != "not")]
-    opts = [("del", i) for i in dels] + [("ins", i) for i in ins]
+    """Delete a negation (``not``, ``isn't`` -> ``is``) or insert ``not`` after
+    a subject + auxiliary. Questions and positions where the result would be
+    ungrammatical are skipped (by simple rules, so check a sample)."""
+    opts = _neg_options(w)
     if not opts:
         return None
     op, i = rng.choice(opts)
@@ -91,28 +133,76 @@ def _substitute(w, rng, vocab, choices):
     return w[:i] + [rng.choice([c for c in choices(w[i]) if c != w[i]])] + w[i + 1:]
 
 
+NUMBER_GROUPS = [[x for x in NUMBERS if x not in ("one", "hundred", "thousand", "million")],
+                 ["hundred", "thousand", "million"]]
+
+
 def number(w, rng):
+    """Change a digit string or number word ("one" is skipped: often a pronoun)."""
     digit = [i for i, x in enumerate(w) if x.isdigit()]
-    if digit and (rng.random() < 0.5 or not any(x in NUMBERS for x in w)):
+    words = [x for g in NUMBER_GROUPS for x in g]
+    if digit and (rng.random() < 0.5 or not any(x in words for x in w)):
         i = rng.choice(digit)
         new = str(int(w[i]) + rng.choice([-2, -1, 1, 2, 10]))
         new = new if new != w[i] and not new.startswith("-") else str(int(w[i]) + 1)
         return w[:i] + [new] + w[i + 1:]
-    return _substitute(w, rng, set(NUMBERS), lambda x: NUMBERS)
+    return _substitute(w, rng, set(words),
+                       lambda x: next(g for g in NUMBER_GROUPS if x in g))
 
 
 def entity(w, rng):
-    def same_kind(x):
-        k = NAMES.index(x)
-        # keep people / places / weekdays / months apart
-        groups = [(0, 16), (16, 20), (20, 27), (27, len(NAMES))]
-        a, b = next(g for g in groups if g[0] <= k < g[1])
-        return NAMES[a:b]
-    return _substitute(w, rng, set(NAMES), same_kind)
+    return _substitute(w, rng, set(NAMES),
+                       lambda x: next(g for g in ENTITY_GROUPS if x in g))
 
 
 def antonym(w, rng):
-    return _substitute(w, rng, set(ANTONYMS), lambda x: [ANTONYMS[x]])
+    # a word said twice is skipped: changing one copy gives "bad idea good idea"
+    idx = [i for i, x in enumerate(w) if x in ANTONYMS and w.count(x) == 1
+           and not (i + 1 < len(w) and w[i + 1] in NOT_ANTONYM_NEXT)
+           and not (i and x == "more" and w[i - 1] in ("any", "no"))
+           and not (i and w[i - 1] in ("before", "after"))]
+    if not idx:
+        return None
+    i = rng.choice(idx)
+    return w[:i] + [ANTONYMS[w[i]]] + w[i + 1:]
+
+
+STOP = set("""a an the and or but so because if then of to in on at for with from by
+as that this these those it its i you he she we they me him her us them my your
+his our their is are was were be been being do does did have has had can could
+will would should must may might not no yes yeah yep ok okay oh uh um mm-hmm hmm
+ah well right like just really very know mean think i'm it's that's you're we're
+they're there there's here what which who how when where why also too all some
+any up down out off about kind sort gonna wanna gotta""".split())
+
+
+def content_drop(w, rng, size):
+    """Delete ``size`` consecutive words, at least two thirds of them content
+    words that do not occur elsewhere, so the information is really lost."""
+    if len(w) < size + 2:
+        return None
+    starts = [i for i in range(len(w) - size + 1)
+              if sum(x not in STOP and w.count(x) == 1
+                     for x in w[i:i + size]) * 3 >= 2 * size]
+    if not starts:
+        return None
+    i = rng.choice(starts)
+    return w[:i] + w[i + size:]
+
+
+def multi(w, rng):
+    """Two different single-word meaning-changing edits. Negation and antonym
+    are never combined: "not a bad idea" would undo itself."""
+    fs = [rng.choice([negation, antonym]), number, entity]
+    rng.shuffle(fs)
+    out, n = list(w), 0
+    for f in fs:
+        new = f(list(out), rng)
+        if new is not None and new != out:
+            out, n = new, n + 1
+        if n == 2:
+            return out
+    return None
 
 
 # ---- meaning-preserving ---------------------------------------------------
@@ -146,20 +236,37 @@ def repetition(w, rng):
 
 
 CHANGING: Dict[str, Callable] = {"negation": negation, "number": number,
-                                 "entity": entity, "antonym": antonym}
+                                 "entity": entity, "antonym": antonym,
+                                 "multi": multi}
+DROP_SIZES = (2, 3, 4, 5, 7, 9)
 PRESERVING: Dict[str, Callable] = {"filler": filler, "contraction": contraction,
                                    "repetition": repetition}
 
 
-def load_paraphrases(path: str) -> Dict[str, str]:
-    """JSON lines with ``{"ref": ..., "paraphrase": ...}`` -> dict."""
+def load_paraphrases(path: str, include_unchecked: bool = False) -> Dict[str, str]:
+    """JSON lines with ``{"ref": ..., "paraphrase": ...}`` -> dict.
+
+    Rows that carry an ``ok`` field are used only when it is ``true`` (a person
+    checked them), unless ``include_unchecked``; ``ok: false`` is never used.
+    """
     out = {}
     with open(path) as f:
         for line in f:
-            if line.strip():
-                d = json.loads(line)
+            if not line.strip():
+                continue
+            d = json.loads(line)
+            ok = d.get("ok", True)
+            if ok is True or (ok is None and include_unchecked):
                 out[d["ref"]] = d["paraphrase"]
     return out
+
+
+def _stratum(r):
+    """Exact edit count up to 3, then ranges, crossed with reference length:
+    keeps WER close to chance while allowing multi-word rewordings."""
+    e, n = r["n_edit"], len(r["ref"].split())
+    return (e if e <= 3 else 4 if e <= 5 else 6 if e <= 8 else 9,
+            0 if n < 10 else 1 if n < 20 else 2)
 
 
 def make_perturbations(utterances: List[Dict], n: int = 500, min_words: int = 5,
@@ -171,8 +278,9 @@ def make_perturbations(utterances: List[Dict], n: int = 500, min_words: int = 5,
     ``context``, ``session_id``, ``speaker``, ``start_time``). ``n`` source
     utterances with at least ``min_words`` words are sampled, every
     applicable edit is applied to each, and, if ``balance``, the two classes
-    are subsampled so that every word-edit-distance bucket has the same number
-    of items in both classes (so WER alone cannot separate them).
+    are subsampled so that every (edit count, reference length) stratum has the
+    same number of items in both classes (so WER alone can hardly separate
+    them). Sources with a paraphrase are always included.
     """
     rng = random.Random(seed)
     pool = [u for u in utterances if len(u["ref_text"].split()) >= min_words]
@@ -181,7 +289,10 @@ def make_perturbations(utterances: List[Dict], n: int = 500, min_words: int = 5,
         if u["ref_text"] not in seen:
             seen.add(u["ref_text"])
             uniq.append(u)
-    src = rng.sample(uniq, min(n, len(uniq)))
+    para = paraphrases or {}
+    src = [u for u in uniq if u["ref_text"] in para]
+    rest = [u for u in uniq if u["ref_text"] not in para]
+    src += rng.sample(rest, min(max(0, n - len(src)), len(rest)))
 
     items = []
     for si, u in enumerate(src):
@@ -193,8 +304,12 @@ def make_perturbations(utterances: List[Dict], n: int = 500, min_words: int = 5,
             if out is None or out == w:
                 continue
             items.append((si, label, kind, " ".join(out)))
-        if paraphrases and u["ref_text"] in paraphrases:
-            items.append((si, 0, "paraphrase", paraphrases[u["ref_text"]]))
+        for size in DROP_SIZES:
+            out = content_drop(list(w), rng, size)
+            if out is not None:
+                items.append((si, 1, "content_drop", " ".join(out)))
+        if u["ref_text"] in para:
+            items.append((si, 0, "paraphrase", para[u["ref_text"]]))
 
     rows = []
     for si, label, kind, hyp in items:
@@ -213,7 +328,7 @@ def make_perturbations(utterances: List[Dict], n: int = 500, min_words: int = 5,
     if balance:
         by = {}
         for r in rows:
-            by.setdefault((r["n_edit"], r["label"]), []).append(r)
+            by.setdefault((_stratum(r), r["label"]), []).append(r)
         kept = []
         for e in sorted({k[0] for k in by}):
             a, b = by.get((e, 0), []), by.get((e, 1), [])

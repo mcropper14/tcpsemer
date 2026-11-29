@@ -186,6 +186,29 @@ def test_balanced_set():
     rows = make_perturbations(utts, n=10, seed=0)
     assert rows
     from collections import Counter
-    c = Counter((r["n_edit"], r["label"]) for r in rows)
+    from semscore.perturb import _stratum
+    c = Counter((_stratum(r), r["label"]) for r in rows)
     for e in {k[0] for k in c}:
         assert c[(e, 0)] == c[(e, 1)]
+
+
+def test_edit_filters():
+    from semscore.perturb import antonym
+    for t in ["jerry what do you think", "uh can you elaborate on that",
+              "she has a smartwatch", "do with um right", "don't you think so"]:
+        assert negation(t.split(), random.Random(0)) is None
+    for t in ["do with um right", "focus on comfort for them", "no no no",
+              "good morning everybody here", "good idea good idea there"]:
+        assert antonym(t.split(), random.Random(0)) is None
+    assert entity("the grass to mark everything".split(), random.Random(0)) is None
+    assert number("that one is fine".split(), random.Random(0)) is None
+
+
+def test_unchecked_paraphrases_are_skipped(tmp_path):
+    import json
+    from semscore.perturb import load_paraphrases
+    p = tmp_path / "p.jsonl"
+    p.write_text("\n".join(json.dumps({"ref": k, "paraphrase": "x", **e}) for k, e in [
+        ("a", {}), ("b", {"ok": True}), ("c", {"ok": None}), ("d", {"ok": False})]))
+    assert set(load_paraphrases(p)) == {"a", "b"}
+    assert set(load_paraphrases(p, True)) == {"a", "b", "c"}

@@ -391,8 +391,7 @@ class NLIScorer(Scorer):
 
 MINILM = "sentence-transformers/all-MiniLM-L6-v2"
 MPNET = "sentence-transformers/all-mpnet-base-v2"
-# Placeholder choice for "one larger general-purpose embedding model";
-# the team should confirm it.
+# The larger general-purpose embedding model.
 LARGE = "BAAI/bge-large-en-v1.5"
 
 REGISTRY = {

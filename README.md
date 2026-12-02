@@ -1,4 +1,86 @@
-# tcpSemER
+# What should tcpSemER score? Segment-level scorers for meaning-aware multi-speaker ASR evaluation
+
+Word error rate counts every wrong word the same, whether or not it changes
+what was said. [tcpSemER](https://arxiv.org/abs/2603.22709) fixes part of
+this for multi-speaker meetings: it keeps tcpWER's speaker assignment and
+time-constrained alignment, then scores each aligned (reference, hypothesis)
+utterance by sentence-embedding distance.
+
+This project (11-751 course project, Fall 2026) keeps that alignment fixed and
+asks **which function should score each aligned utterance**. We compare edit
+distance, n-gram, sentence-embedding, token-embedding, context-aware and
+natural language inference (NLI) scorers in three ways:
+
+1. **Controlled edits.** We apply 1,770 edits to reference utterances. Some
+   change the meaning (dropped content words, negation, changed numbers) and
+   some keep it (fillers, contractions, repetitions, paraphrases). We then
+   measure how well each scorer separates the two groups (AUC).
+2. **Real system output.** We score two diarization + ASR systems on
+   NOTSOFAR-1 dev and DiPCo. System 1 is pyannote with Whisper large-v3;
+   System 2 is the NOTSOFAR-1 single-channel baseline. We look at how scorers
+   agree, how they behave under speaker overlap, and how sensitive they are
+   to text normalization.
+3. **Human judgments.** Two raters scored how well 120 hypotheses keep the
+   meaning of their references (1–5). Separately, one rater did a blind
+   check of 70 perturbation labels.
+
+### Main findings
+
+- On the controlled edits, NLI separates meaning-changing from
+  meaning-preserving edits best (AUC .971), followed by a large sentence
+  encoder, bge-large (.907). Once edit size is matched, the small MiniLM
+  encoder used by the original tcpSemER is no better than chrF. Adding the
+  preceding conversation as context does not help.
+- On real output, every scorer gives its highest error for heavily
+  overlapped utterances. NLI also reacts to words that belong to other
+  speakers.
+- Against human ratings (Krippendorff's ordinal α = .61), NLI agrees least
+  (Kendall τ_b = .30). The n-gram and embedding scorers reach .65–.71. Among
+  utterances with similar WER, the sentence encoders order items best. NLI's
+  lead on the synthetic edits does not carry over to real ASR errors.
+
+### Repository layout
+
+| path | contents |
+|---|---|
+| `tcpsemer/`, `src/` | upstream tcpSemER package (Python + Rust), unchanged; documented below |
+| `semscore/` | pluggable scorers on the fixed tcpSemER alignment; see [semscore/README.md](semscore/README.md) for setup, the pipeline and the exact scorer definitions |
+| `scripts/prep_*.py` | download and convert NOTSOFAR-1, DiPCo and AMI references to SegLST |
+| `scripts/asr_whisper.py`, `diarize_pyannote.py`, `merge_words_diar.py`, `gain_audio.py` | System 1 (Whisper + pyannote) |
+| `scripts/nsf_baseline.py` | System 2 (NOTSOFAR-1 baseline) |
+| `scripts/run_all.py`, `make_table.py` | align once, run every scorer, build the main table |
+| `scripts/perturbations.py`, `perturb_report.py`, `perturb_matched.py` | controlled-edit experiment and AUC tables |
+| `scripts/agreement.py`, `extra_analysis.py`, `leakage.py`, `noleak.py` | scorer agreement, overlap and cross-speaker analyses |
+| `scripts/ablation_*.py`, `figures.py`, `method_figure.py` | ablations and paper figures |
+| `scripts/ratings.py`, `spot_check_human.py` | build and evaluate the human rating sheet and label spot check |
+| `scripts/slurm/` | batch job scripts used to run the experiments |
+| `annotations/` | rater guideline, rating sheets (with keys kept separate) and returned ratings |
+| `tests/` | tests for tcpsemer and semscore |
+
+Corpora, system outputs and results (`data/`, `hyps/`, `results/`) are
+git-ignored and are recreated by the scripts.
+
+### Reproducing
+
+```bash
+uv venv .venv --python 3.11 && source .venv/bin/activate
+uv pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+uv pip install -r requirements.txt && pip install -e .
+python -m pytest -q
+
+python scripts/prep_notsofar1.py                     # references
+python scripts/run_all.py --corpus notsofar1_dev --system pyannote_whisper \
+    --normalizer chime8 --tag _chime8 --scorers all  # needs hyps/ from a system run
+python scripts/ratings.py eval --sheets annotations/ratings_*.csv
+python scripts/spot_check_human.py eval annotations/spotcheck_rater1.csv
+```
+
+The full pipeline, including the perturbation and agreement experiments, is
+in [semscore/README.md](semscore/README.md).
+
+---
+
+## The tcpSemER scorer
 
 Time-constrained minimum-permutation semantic error rate for multi-speaker ASR,
 from [Tawara et al., Interspeech 2026 (arXiv:2603.22709)](https://arxiv.org/abs/2603.22709).
@@ -9,7 +91,7 @@ word match with the cosine distance between sentence embeddings of the aligned
 reference and hypothesis utterances. A substitution that keeps the meaning
 costs less than one that changes it.
 
-## Install
+### Install
 
 ```bash
 pip install git+https://github.com/popcornell/tcpsemer
@@ -22,7 +104,7 @@ toolchain (`curl https://sh.rustup.rs -sSf | sh`). Without the extension the
 package falls back to a pure-Python backend built on MeetEval, which gives
 identical results but is slower.
 
-## Usage
+### Usage
 
 Inputs are anything `meeteval-wer` reads: SegLST JSON, STM, CTM. A SegLST file
 is a list of segments:
@@ -66,7 +148,7 @@ print({k: v.error_rate for k, v in res.items()})
 across calls. `return_segments=True` stores the per-utterance scores in
 `result.segments`.
 
-## Definition
+### Definition
 
 For each session:
 
@@ -95,7 +177,7 @@ The corpus score is the sum of costs over the sum of reference words
 A session that is missing from the hypothesis counts as all deletions.
 Hypothesis sessions with no reference are ignored, with a warning.
 
-## Implementation and speed
+### Implementation and speed
 
 Speaker assignment, time-constrained alignment and utterance grouping run in
 Rust (`src/`), one thread per session. The alignment is a port of MeetEval's
@@ -118,7 +200,7 @@ The total run time is then dominated by the sentence embedding model
 (about 4 s for NOTSOFAR-1 eval on Apple MPS). Each distinct sentence is
 encoded once, in batches.
 
-## Compatibility
+### Compatibility
 
 `tcpSemDist(reference, hypothesis, collar=5, regex=None, uem=None,
 normalizer=None)` is kept as an alias for code written against
